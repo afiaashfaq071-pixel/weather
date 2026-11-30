@@ -1,0 +1,33 @@
+{
+  "name": "atmosphere",
+  "private": true,
+  "version": "1.1.0",
+  "type": "module",
+  "description": "Atmosphere \u2013 a worldwide weather dashboard powered by Open-Meteo",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "node build.mjs",
+    "preview": "node scripts/serve.mjs dist",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm run build",
+    "test:e2e": "node tests/e2e.mjs",
+    "clean": "node -e \"import('node:fs').then(f=>f.rmSync('dist',{recursive:true,force:true}))\"",
+    "test:unit": "node tests/unit.mjs",
+    "test": "node tests/unit.mjs && node tests/e2e.mjs"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "esbuild": "^0.28.0",
+    "playwright": "^1.63.0",
+    "tailwindcss": "^4.3.0",
+    "typescript": "^6.0.0"
+  }
+}

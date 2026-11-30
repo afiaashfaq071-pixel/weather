@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Build output (recreate with `npm run build`)
+dist/
+
+# Test artifacts
+test-results/
+playwright-report/
+screenshots/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Environment files
+.env
+.env.*
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
