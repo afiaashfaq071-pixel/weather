@@ -1,3 +1,4 @@
+import { parseQuery } from '../utils/query';
 import type { Forecast, ForecastApiResponse, GeoApiResult, Location } from '../types';
 
 const GEO_URL = 'https://geocoding-api.open-meteo.com/v1/search';
@@ -214,9 +215,12 @@ function toLocation(r: GeoApiResult): Location | null {
 }
 
 export function searchCities(query: string): Promise<Location[]> {
-  const q = normaliseQuery(query);
-  if (q.length < 2) return Promise.resolve([]);
-  const key = q.toLowerCase();
+  // Invalid or meaningless input (symbols only, implausible numbers, 1 character) never reaches the network.
+  const parsed = parseQuery(query);
+  if ((parsed.kind !== 'text' && parsed.kind !== 'postal') || (parsed.kind === 'text' && parsed.value.length < 2)) return Promise.resolve([]);
+  const q = parsed.value;
+  const postal = parsed.kind === 'postal';
+  const key = (postal ? 'zip:' : '') + q.toLowerCase();
   const cached = searchCache.get(key);
   if (cached) return cached;
 
@@ -226,6 +230,9 @@ export function searchCities(query: string): Promise<Location[]> {
       const seen = new Set<string>();
       const out: Location[] = [];
       for (const raw of Array.isArray(data?.results) ? data.results : []) {
+        // A numeric search is a postal-code search: keep only places that really have that code, so the
+        // geocoder's fuzzy matches (unrelated towns and parks) are never shown.
+        if (postal && !(Array.isArray(raw?.postcodes) && raw.postcodes.some((c) => String(c).replace(/[\s-]/g, '') === q))) continue;
         const loc = toLocation(raw);
         if (!loc || seen.has(loc.id)) continue;
         seen.add(loc.id);

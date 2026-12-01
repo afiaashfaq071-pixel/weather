@@ -97,7 +97,9 @@ export function CompareView({ cities, unit, recents, onClearRecents, onAdd, onRe
   };
   return (
     <div className="space-y-4">
-      <div className="glass reveal p-5">
+      {/* `.glass` + `.reveal` make every card its own stacking layer, so the search popup (z-40) only stacks inside this
+          card. Raising the card itself keeps the popup above the cards that follow (empty state, city columns). */}
+      <div className="glass reveal relative z-20 p-5">
         <h2 className="text-xl font-semibold">Compare cities</h2>
         <p className="mb-4 mt-1 text-sm text-muted" role="status">
           {full ? `You’re comparing the maximum of ${MAX_COMPARE} cities. Remove one to add another.` : `Add up to ${MAX_COMPARE} cities and see them side by side.`}

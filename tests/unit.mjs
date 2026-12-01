@@ -11,7 +11,7 @@ import { build } from 'esbuild';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outdir = fs.mkdtempSync(path.join(os.tmpdir(), 'atmosphere-unit-'));
 await build({
-  entryPoints: { format: 'src/utils/format.ts', weather: 'src/utils/weather.ts', guards: 'src/utils/guards.ts', api: 'src/api/openMeteo.ts' },
+  entryPoints: { query: 'src/utils/query.ts', format: 'src/utils/format.ts', weather: 'src/utils/weather.ts', guards: 'src/utils/guards.ts', api: 'src/api/openMeteo.ts' },
   absWorkingDir: root,
   bundle: true,
   format: 'esm',
@@ -24,6 +24,7 @@ const F = await load('format');
 const W = await load('weather');
 const G = await load('guards');
 const A = await load('api');
+const Q = await load('query');
 
 let passed = 0;
 const failures = [];
@@ -214,11 +215,77 @@ test('unknown WMO codes are never thunderstorms; they are neutral', () => {
 test('real thunderstorm codes (95, 96, 99) still map to thunder', () => {
   for (const c of [95, 96, 99]) { eq(W.kindFromCode(c), 'thunder'); eq(W.isKnownCode(c), true); }
 });
+
+// ---- search input validation ----
+test('parseQuery: empty / whitespace', () => { for (const v of ['', ' ', '\t\n  ']) assert.deepEqual(Q.parseQuery(v), { kind: 'empty', value: '' }); });
+test('parseQuery: symbols only are invalid (never searched)', () => {
+  for (const v of ['///,,,', '@@@@', '!!!', '---', '...', '#$%^&*', '( )', '“”', ' - ', '¿?', '€£¥', '😀😀']) eq(Q.parseQuery(v).kind, 'symbols');
+});
+test('parseQuery: numbers → postal code (3–10 digits) or bad number', () => {
+  for (const v of ['987655', '65545', '91786', '123', ' 91786 ', '1234567890']) eq(Q.parseQuery(v).kind, 'postal');
+  eq(Q.parseQuery(' 91786 ').value, '91786');
+  eq(Q.parseQuery('123 45').value, '12345');
+  eq(Q.parseQuery('123-45').value, '12345');
+  for (const v of ['1', '12', '12345678901', '0']) eq(Q.parseQuery(v).kind, 'badnumber');
+});
+test('parseQuery: real place names are untouched (spaces, hyphen, apostrophe, accents, other scripts)', () => {
+  for (const v of ['Lahore', 'London', 'New York', 'Tokyo', 'São Paulo', 'Saint-Étienne', "Xi'an", "St. John’s", 'Washington, D.C.', '東京', 'Москва', 'القاهرة', 'Zürich', 'Wrocław', 'Ho Chi Minh City', 'Sault Ste. Marie', 'SW1A 1AA', 'K1A 0B1', 'A1'])
+    assert.deepEqual(Q.parseQuery(v), { kind: 'text', value: v }, v);
+});
+test('parseQuery: stray punctuation and whitespace around a name is removed', () => {
+  eq(Q.parseQuery('  New   York  ').value, 'New York');
+  eq(Q.parseQuery('///Tokyo').value, 'Tokyo');
+  eq(Q.parseQuery('London!!!').value, 'London');
+  eq(Q.parseQuery('@Lahore#').value, 'Lahore');
+  eq(Q.parseQuery('Lon<script>don').value, 'Lon script don');
+  eq(Q.parseQuery('"Paris"').value, 'Paris');
+});
+test('parseQuery is idempotent (what is sent can be re-parsed to the same value)', () => {
+  for (const v of ['///Tokyo', "St. John’s", '123 45', 'New   York!!', 'Lon<x>don']) { const a = Q.parseQuery(v); eq(Q.parseQuery(a.value).value, a.value); }
+});
 // Async checks (no network is touched: invalid input is rejected and short queries return immediately).
 try {
   for (const [la, lo] of [[NaN, 0], [91, 0], [0, 181], [Infinity, 0]]) await assert.rejects(A.getForecast(la, lo), (e) => e instanceof A.ApiError);
   passed += 1;
 } catch (e) { failures.push('getForecast invalid coordinates'); console.log('FAIL getForecast invalid coordinates', e.message); }
+try {
+  // Invalid input must not touch the network at all: any fetch call fails this test.
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = () => { calls += 1; return Promise.reject(new Error('network must not be used')); };
+  try {
+    for (const bad of ['', '   ', '///,,,', '@@@@', '!!!', '1', '12', '12345678901', 'a', ' x ', '“”']) assert.deepEqual(await A.searchCities(bad), [], bad);
+  } finally { globalThis.fetch = realFetch; }
+  eq(calls, 0);
+  passed += 1;
+} catch (e) { failures.push('searchCities rejects invalid input without a request'); console.log('FAIL searchCities rejects invalid input without a request', e.message); }
+try {
+  // Postal-code search keeps only places that really carry that code (the geocoder's fuzzy matches are dropped).
+  const realFetch = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = (url) => {
+    seen.push(String(url));
+    return Promise.resolve(new Response(JSON.stringify({ results: [
+      { id: 1, name: 'Upland', latitude: 34.1, longitude: -117.6, country: 'United States', postcodes: ['91784', '91786'] },
+      { id: 2, name: 'Great Belt Park', latitude: 55.3, longitude: 11, country: 'Denmark' },
+      { id: 3, name: 'Elsewhere', latitude: 10, longitude: 10, country: 'X', postcodes: ['917861', '1786'] },
+      { id: 4, name: 'Spaced', latitude: 11, longitude: 11, country: 'Y', postcodes: ['917 86'] },
+    ] }), { status: 200, headers: { 'content-type': 'application/json' } }));
+  };
+  try {
+    const r = await A.searchCities(' 91786 ');
+    assert.deepEqual(r.map((x) => x.name), ['Upland', 'Spaced']);
+    eq(seen.length, 1);
+    assert.match(seen[0], /name=91786&/);
+    // a text query is NOT filtered by postcodes
+    const t = await A.searchCities('Great Belt');
+    eq(t.length, 4);
+    // symbols around a name are stripped before the request
+    await A.searchCities('///Tokyo!!!');
+    assert.match(seen.at(-1), /name=Tokyo&/);
+  } finally { globalThis.fetch = realFetch; }
+  passed += 1;
+} catch (e) { failures.push('searchCities postal filtering'); console.log('FAIL searchCities postal filtering', e.message); }
 try {
   assert.deepEqual(await A.searchCities('a'), []); // too short → no request at all
   passed += 1;

@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { FocusEvent, KeyboardEvent } from 'react';
-import { normaliseQuery, searchCities } from '../api/openMeteo';
+import { searchCities } from '../api/openMeteo';
 import { useDebounce } from '../hooks/useDebounce';
 import type { Location } from '../types';
+import { parseQuery, POSTAL_MAX, POSTAL_MIN } from '../utils/query';
 import { Icon } from './Icon';
 
 interface Props {
@@ -35,13 +36,20 @@ export function SearchBox({ onSelect, recents, onClearRecents, placeholder = 'Se
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
 
-  const q = normaliseQuery(query);
-  const dq = normaliseQuery(debounced);
-  const searching = q.length >= MIN_CHARS;
+  // Validate BEFORE searching: only real place names / plausible postal codes ever reach the geocoder.
+  const parsed = parseQuery(query);
+  const dparsed = parseQuery(debounced);
+  const searchable = (p: ReturnType<typeof parseQuery>) => p.kind === 'postal' || (p.kind === 'text' && p.value.length >= MIN_CHARS);
+  const searching = searchable(parsed);
+  const q = searching ? parsed.value : ''; // the exact cleaned text an answer must belong to
+  const dq = searchable(dparsed) ? dparsed.value : '';
+  const postal = parsed.kind === 'postal';
+  const emptyInput = parsed.kind === 'empty';
+  const invalid = parsed.kind === 'symbols' ? 'Please enter a valid city name.' : parsed.kind === 'badnumber' ? `Please enter a city name, or a postal code with ${POSTAL_MIN}–${POSTAL_MAX} digits.` : null;
 
   // Fetch for the debounced query. `cancelled` guarantees only the latest request may update state.
   useEffect(() => {
-    if (dq.length < MIN_CHARS) {
+    if (!dq) {
       setAnswer(null);
       setFailure(null);
       return;
@@ -89,11 +97,12 @@ export function SearchBox({ onSelect, recents, onClearRecents, placeholder = 'Se
   const answered = shown !== null;
   const failed = searching && failure !== null && failure.q === q;
   const loading = searching && !answered && !failed;
-  const items: Location[] = shown ? shown.items : q.length === 0 ? recents : [];
-  const showingRecents = !searching && q.length === 0;
+  const items: Location[] = shown ? shown.items : emptyInput ? recents : [];
+  const showingRecents = emptyInput && recents.length > 0;
+  const prompt = emptyInput && recents.length === 0;
   const empty = answered && items.length === 0;
-  const hint = q.length > 0 && q.length < MIN_CHARS;
-  const showPanel = open && (q.length > 0 || recents.length > 0);
+  const hint = parsed.kind === 'text' && !searching;
+  const showPanel = open;
   const hasList = showPanel && items.length > 0;
 
   useEffect(() => {
@@ -166,12 +175,16 @@ export function SearchBox({ onSelect, recents, onClearRecents, placeholder = 'Se
 
   const liveMessage = !showPanel
     ? ''
-    : failed
+    : invalid
+      ? invalid
+      : prompt
+        ? 'Enter a city name to search.'
+        : failed
       ? (failure?.message ?? '')
       : loading
         ? 'Searching…'
         : empty
-          ? `No places found for ${q}.`
+          ? `No locations found for ${postal ? 'postal code ' : ''}${q}.`
           : hasList
             ? `${items.length} ${showingRecents ? 'recent searches' : items.length === 1 ? 'result' : 'results'} available. Use the up and down arrow keys, then Enter to select.`
             : '';
@@ -236,6 +249,13 @@ export function SearchBox({ onSelect, recents, onClearRecents, placeholder = 'Se
               </button>
             </div>
           )}
+          {prompt && <p className="p-3 text-sm text-muted">Enter a city name to search.</p>}
+          {invalid && (
+            <p className="flex items-start gap-2 p-3 text-sm">
+              <Icon name="alert" size={16} className="mt-0.5 shrink-0 text-amber-400" />
+              {invalid}
+            </p>
+          )}
           {hint && <p className="p-3 text-sm text-muted">Keep typing — enter at least {MIN_CHARS} characters to search.</p>}
           {failed && (
             <div className="flex flex-col items-start gap-2 p-3 text-sm">
@@ -254,7 +274,11 @@ export function SearchBox({ onSelect, recents, onClearRecents, placeholder = 'Se
               <div className="skeleton h-10" />
             </div>
           )}
-          {empty && <p className="p-3 text-sm text-muted">No places found for “{q}”. Try a different spelling or a nearby city.</p>}
+          {empty && (
+            <p className="p-3 text-sm text-muted">
+              {postal ? `No locations found for postal code ${q}. Check the code, or search by city name.` : `No locations found for “${q}”. Try a different spelling or a nearby city.`}
+            </p>
+          )}
           {hasList && (
             <ul id={listId} role="listbox" aria-label={showingRecents ? 'Recent searches' : 'Search results'}>
               {items.map((loc, i) => (

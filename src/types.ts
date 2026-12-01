@@ -26,6 +26,8 @@ export interface GeoApiResult {
   country_code?: string;
   admin1?: string;
   timezone?: string;
+  /** Postal codes of the place (present for some results; used to validate numeric searches). */
+  postcodes?: unknown;
 }
 
 type Nullable<T> = (T | null)[];

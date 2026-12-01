@@ -191,9 +191,9 @@ try {
     await box.fill('S');
     ok('1-character query shows a hint, not results', (await page.getByText('enter at least 2 characters').count()) === 1 && (await options(page).count()) === 0);
     await box.fill('qqxxyy');
-    await page.locator('p:has-text("No places found")').waitFor();
+    await page.locator('p:has-text("No locations found")').waitFor();
     ok('empty results show a friendly message', true);
-    ok('live region announces the empty state', /No places found/.test(await searchStatus(page).first().innerText()));
+    ok('live region announces the empty state', /No locations found/.test(await searchStatus(page).first().innerText()));
 
     // Server error + retry
     state.failGeo = true;
@@ -1130,7 +1130,7 @@ try {
     await page.reload();
     await page.waitForSelector('h1');
     await cb.focus();
-    ok('focused with no query and no recents → no popup → aria-expanded=false', (await exp()) === 'false' && (await page.locator('[role=listbox]').count()) === 0);
+    ok('focused with no query and no recents → the “Enter a city name” prompt is the popup → aria-expanded=true, no listbox', (await exp()) === 'true' && (await page.locator('[role=listbox]').count()) === 0 && (await cb.getAttribute('aria-controls')) === null);
     await cb.fill('Z');
     ok('one character → popup shows a “keep typing” hint → aria-expanded=true, no listbox yet', (await exp()) === 'true' && (await cb.getAttribute('aria-controls')) === null);
     await cb.fill('Lond'); // mock delays "lond" by 1.5 s → we can observe the loading state
@@ -1148,8 +1148,8 @@ try {
     ok('Tab closes it → aria-expanded=false', (await exp()) === 'false');
     await cb.fill('qqxxyy');
     await cb.focus();
-    await page.locator('p:has-text("No places found")').waitFor();
-    ok('empty result panel is visible → aria-expanded=true', (await exp()) === 'true' && /No places found/.test(await searchStatus(page).first().innerText()));
+    await page.locator('p:has-text("No locations found")').waitFor();
+    ok('empty result panel is visible → aria-expanded=true', (await exp()) === 'true' && /No locations found/.test(await searchStatus(page).first().innerText()));
     state.failGeo = true;
     await cb.fill('Madr');
     await page.getByRole('button', { name: 'Try again' }).waitFor();
@@ -1171,7 +1171,140 @@ try {
   }
 
   // =====================================================================
-  section('24. Console health');
+  section('24. Search input validation (symbols, numbers, postal codes, whitespace)');
+  {
+    const { page, state } = await newPage();
+    await page.goto(APP);
+    await page.waitForSelector('h1');
+    const geo = () => state.log.filter((l) => l.kind === 'geo');
+    const cb = input(page);
+    const panelText = async () => (await page.locator('[role=combobox] ~ *, div.relative:has(> div > input[role=combobox]) > div.pop-in').allInnerTexts()).join(' ').replace(/\s+/g, ' ');
+    const popup = () => page.locator('div.relative:has(> div > input[role=combobox]) > div.pop-in');
+    await page.evaluate(() => localStorage.setItem('atmosphere.recents', '[]'));
+    await page.reload();
+    await page.waitForSelector('h1');
+    // empty / whitespace
+    await cb.focus();
+    await popup().waitFor();
+    ok('empty input asks for a city name', /enter a city name/i.test(await popup().innerText()) && geo().length === 0);
+    await cb.fill('     ');
+    await page.waitForTimeout(600);
+    ok('whitespace-only input is treated as empty (same message, no request)', /enter a city name/i.test(await popup().innerText()) && geo().length === 0);
+    // symbols only
+    for (const sym of ['///,,,', '@@@@', '!!!', '---', '...', '#$%^&*', '( )', '“”']) {
+      await cb.fill(sym);
+      await page.waitForTimeout(600);
+      const t = await popup().innerText();
+      ok(`symbols “${sym}” → “Please enter a valid city name.”, no request, no results`, /Please enter a valid city name\./.test(t) && (await options(page).count()) === 0 && geo().length === 0, t.slice(0, 80));
+      ok(`symbols “${sym}” → message is announced to screen readers`, /valid city name/.test(await searchStatus(page).first().innerText()));
+    }
+    // numbers
+    await cb.fill('12');
+    await page.waitForTimeout(600);
+    ok('1–2 digits → invalid-number message, no request', /city name, or a postal code/i.test(await popup().innerText()) && geo().length === 0);
+    await cb.fill('12345678901234');
+    await page.waitForTimeout(600);
+    ok('implausibly long number → invalid-number message, no request', /postal code/i.test(await popup().innerText()) && geo().length === 0);
+    for (const n of ['987655', '65545']) {
+      await cb.fill(n);
+      await page.locator('p:has-text("No locations found")').waitFor();
+      ok(`${n}: treated as a postal code; clear “No locations found” (no unrelated cities)`, (await options(page).count()) === 0 && /postal code/.test(await popup().innerText()));
+    }
+    ok('987655 and 65545 each caused exactly one (postal) request', geo().length === 2 && geo().every((g) => /^\d+$/.test(g.name)), JSON.stringify(geo().map((g) => g.name)));
+    // 91786 is a real ZIP: the matching place stays, the unrelated one is dropped
+    await cb.fill('91786');
+    await options(page).first().waitFor();
+    const opts = await options(page).allInnerTexts();
+    ok('91786: only the place that really has that postal code (Upland) is suggested', opts.length === 1 && opts[0].includes('Upland') && !opts.join().includes('Great Belt'), opts.join(' | '));
+    ok('…with a postal-code count in the announcement', /1 result available/.test(await searchStatus(page).first().innerText()));
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await waitCity(page, 'Upland');
+    ok('…and it can be chosen with the keyboard', true);
+    // normal names keep working (spaces, hyphen, apostrophe, accents, punctuation)
+    const before = geo().length;
+    for (const [q, want, sent] of [
+      ['Lahore', 'Lahore', 'lahore'], ['  London ', 'Londo', 'london'], ['New York', 'New York', 'new york'], ['Tokyo', 'Tokyo', 'tokyo'],
+      ['São Paulo', 'São Paulo', 'são paulo'], ['Saint-Étienne', 'Saint-Étienne', 'saint-étienne'], ["Xi'an", "Xi'an", "xi'an"], ['St. John’s', "St. John's", 'st. john’s'],
+      ['New   York!!!', 'New York', 'new york'], ['///Tokyo', 'Tokyo', 'tokyo'],
+    ]) {
+      await cb.fill(q);
+      await page.waitForTimeout(150);
+      const r = await options(page).filter({ hasText: want.split(' ')[0] }).first().waitFor({ timeout: 6000 }).then(() => true).catch(() => false);
+      ok(`“${q}” still searches normally (→ ${want})`, r && (await options(page).allInnerTexts()).join('|').includes(want.replace('’', "'")), (await options(page).allInnerTexts()).join('|'));
+    }
+    ok('typing symbols around a name sends only the cleaned name (no “!!!” or “///” in requests)', geo().slice(before).every((g) => !/[!\/]/.test(g.name)), JSON.stringify(geo().slice(before).map((g) => g.name)));
+    // symbols after a good search: stale results must disappear
+    await cb.fill('London');
+    await options(page).first().waitFor();
+    await cb.fill('@@@@');
+    await page.waitForTimeout(200);
+    ok('switching from a good query to symbols removes the old suggestions immediately', (await options(page).count()) === 0 && /valid city name/.test(await popup().innerText()));
+    // combobox state with the new panels
+    ok('aria-expanded is true while the validation message is shown', (await cb.getAttribute('aria-expanded')) === 'true' && (await cb.getAttribute('aria-controls')) === null);
+    void panelText;
+    await page.context().close();
+  }
+  // The same validation applies to the Compare page search (it is the same component).
+  {
+    const { page, state } = await newPage({ width: 390, height: 844, mobile: true });
+    await page.goto(APP);
+    await page.waitForSelector('h1');
+    await page.locator('nav[aria-label=Main] button:has-text("Compare") >> visible=true').click();
+    await input(page).fill('@@@@');
+    await page.waitForTimeout(600);
+    ok('mobile + Compare page: symbols are rejected with the same message and no request', (await page.getByText('Please enter a valid city name.').count()) >= 1 && state.log.filter((l) => l.kind === 'geo').length === 0);
+    await input(page).fill('987655');
+    await page.locator('p:has-text("No locations found")').waitFor();
+    ok('mobile + Compare page: unknown postal code → “No locations found”', true);
+    await page.context().close();
+  }
+
+  // =====================================================================
+  section('25. Compare page: suggestions must not be covered by the empty-state card');
+  for (const [w, h, label] of [[1440, 900, 'desktop'], [1024, 768, 'tablet landscape'], [768, 1024, 'tablet'], [390, 844, 'mobile'], [320, 568, 'small phone']]) {
+    const { page } = await newPage({ width: w, height: h, mobile: w < 1024 });
+    await page.goto(APP);
+    await page.waitForSelector('h1');
+    await page.locator('nav[aria-label=Main] button:has-text("Compare") >> visible=true').click();
+    await page.getByText('Nothing to compare yet').waitFor();
+    ok(`${label}: empty state is visible when nothing is searched or added`, await page.getByText('Nothing to compare yet').isVisible());
+    await input(page).fill('Lah');
+    await options(page).first().waitFor();
+    await page.waitForTimeout(700); // let entry animations finish
+    // Hit-test the centre of every option (and the popup's bottom edge): the element on top must belong to the popup.
+    const hit = await page.evaluate(() => {
+      const pop = document.querySelector('[role=listbox]').closest('.pop-in');
+      const probes = [...document.querySelectorAll('[role=option]')].map((o) => o.getBoundingClientRect());
+      const box = pop.getBoundingClientRect();
+      probes.push({ left: box.left, top: box.bottom - 6, width: box.width, height: 4 }); // near the very bottom edge
+      const bad = probes.filter((r) => { const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !e || !pop.contains(e); }).length;
+      const empty = [...document.querySelectorAll('p')].find((p) => /Nothing to compare yet/.test(p.textContent))?.getBoundingClientRect();
+      return { bad, probes: probes.length, overlapsEmpty: !!empty && box.bottom > empty.top && box.top < empty.bottom, bottom: Math.round(box.bottom), vh: innerHeight };
+    });
+    ok(`${label}: every suggestion is on top (hit-test) and can be reached`, hit.bad === 0 && hit.probes >= 2, JSON.stringify(hit));
+    await options(page).first().click({ force: true }); // coordinate click (skips Playwright's stability wait, which starves under load); the result below proves it hit the option, not the card on top
+    await page.getByText('Nothing to compare yet').waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.querySelectorAll('main dl').length === 1);
+    ok(`${label}: choosing Lahore adds it and the empty state disappears`, (await page.locator('main h3').allInnerTexts()).join() === 'Lahore');
+    // second search while a city is present
+    await input(page).fill('Ber');
+    await options(page).first().waitFor();
+    await page.waitForTimeout(500);
+    const hit2 = await page.evaluate(() => { const pop = document.querySelector('[role=listbox]').closest('.pop-in'); return [...document.querySelectorAll('[role=option]')].filter((o) => { const r = o.getBoundingClientRect(); const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !e || !pop.contains(e); }).length; });
+    ok(`${label}: second search is also fully on top of the Lahore card`, hit2 === 0, String(hit2));
+    await options(page).first().click({ force: true });
+    await page.waitForFunction(() => document.querySelectorAll('main dl').length === 2);
+    // remove everything → empty state returns
+    for (const name of ['Lahore', 'Berlin']) await page.locator(`button[aria-label="Remove ${name} from comparison"]`).click();
+    await page.getByText('Nothing to compare yet').waitFor();
+    ok(`${label}: removing every city brings the empty state back`, (await page.locator('main dl').count()) === 0);
+    await shot(page, `compare-suggestions-${w}x${h}`);
+    await page.context().close();
+  }
+
+  // =====================================================================
+  section('26. Console health');
   ok('no console errors or uncaught exceptions during the whole run', problems.length === 0, problems.slice(0, 5).join(' | '));
 } catch (err) {
   ok('test run completed without a harness error', false, err?.stack ?? String(err));

@@ -2,6 +2,12 @@
 // Only requests to *.open-meteo.com are intercepted; the application bundle itself is never modified.
 // ---------- fixtures ----------
 export const PLACES = {
+  lah: [{ id: 1172451, name: 'Lahore', latitude: 31.558, longitude: 74.35071, country: 'Pakistan', admin1: 'Punjab', timezone: 'Asia/Karachi' }],
+  new: [{ id: 5128581, name: 'New York', latitude: 40.71427, longitude: -74.00597, country: 'United States', admin1: 'New York', timezone: 'America/New_York' }],
+  'são': [{ id: 3448439, name: 'São Paulo', latitude: -23.5475, longitude: -46.63611, country: 'Brazil', admin1: 'São Paulo', timezone: 'America/Sao_Paulo' }],
+  'saint-': [{ id: 2980291, name: 'Saint-Étienne', latitude: 45.43389, longitude: 4.39, country: 'France', admin1: 'Auvergne-Rhône-Alpes', timezone: 'Europe/Paris' }],
+  "xi'": [{ id: 1790630, name: "Xi'an", latitude: 34.25833, longitude: 108.92861, country: 'China', admin1: 'Shaanxi', timezone: 'Asia/Shanghai' }],
+  'st. ': [{ id: 6094817, name: "St. John's", latitude: 47.5649, longitude: -52.7093, country: 'Canada', admin1: 'Newfoundland and Labrador', timezone: 'America/St_Johns' }],
   spr: [
     { id: 4409896, name: 'Springfield', latitude: 37.2153299, longitude: -93.2982346, country: 'United States', admin1: 'Missouri' },
     { id: 4250542, name: 'Springfield', latitude: 39.80172, longitude: -89.64371, country: 'United States', admin1: 'Illinois' },
@@ -130,7 +136,11 @@ export async function installMocks(context, state) {
       if (state.geoDelay) await new Promise((r) => setTimeout(r, state.geoDelay));
       if (state.abortGeo) return route.abort('failed');
       if (state.failGeo) return json({ error: true, reason: 'boom' }, 500);
-      const key = ['londo', 'lond', 'zzz', 'spr', 'par', 'lon', 'tok', 'ber', 'rom', 'mad', 'del', 'near'].find((k) => name.startsWith(k));
+      if (name === '91786') return json({ results: [
+        { id: 5404476, name: 'Upland', latitude: 34.09751, longitude: -117.64839, country: 'United States', country_code: 'US', admin1: 'California', timezone: 'America/Los_Angeles', postcodes: ['91784', '91785', '91786'] },
+        { id: 7777001, name: 'Great Belt Park', latitude: 55.3, longitude: 11.0, country: 'Denmark', country_code: 'DK', admin1: 'Zealand', timezone: 'Europe/Copenhagen' },
+      ] });
+      const key = ['londo', 'lond', 'zzz', 'spr', 'par', 'lon', 'tok', 'ber', 'rom', 'mad', 'del', 'near', 'lah', 'new', 'são', 'saint-', "xi'", 'st. '].find((k) => name.startsWith(k));
       if (key && DELAY[key]) await new Promise((r) => setTimeout(r, DELAY[key]));
       return key ? json({ results: PLACES[key] }) : json({ generationtime_ms: 0.3 }); // real API omits `results` when empty
     }
