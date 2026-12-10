@@ -58,6 +58,10 @@ export async function buildAll({ dev = false } = {}) {
     logLevel: 'warning',
   });
 
+  // Static assets (PWA manifest + icons) are copied verbatim to the root of dist/.
+  const publicDir = path.join(root, 'public');
+  if (fs.existsSync(publicDir)) fs.cpSync(publicDir, dist, { recursive: true });
+
   const tpl = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
   const liveReload = dev ? '<script>new EventSource("/__reload").onmessage=()=>location.reload()</script>' : '';
   fs.writeFileSync(
